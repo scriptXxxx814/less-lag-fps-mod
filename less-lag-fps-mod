@@ -1,0 +1,105 @@
+// ==UserScript==
+// @name         Shell Shockers FPS Booster (Lean)
+// @namespace    shellshockers-fps-booster
+// @version      2.0
+// @description  Real FPS gains with near-zero overhead: better WebGL context, lower pixel ratio, lighter UI effects
+// @match        *://shellshock.io/*
+// @match        *://shellshockers.io/*
+// @run-at       document-start
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    // ─── SETTINGS ───
+    const CONFIG = {
+        antialias: false,          // false = more FPS (edges look a bit jagged). true = keep AA
+        maxPixelRatio: 1,          // 1 = biggest FPS gain on high-DPI screens. Try 1.25 / 1.5 if too blurry
+        keepRunningInBackground: true,
+        lightUI: true,             // removes blur/shadows/animations from the HTML UI
+        noGameShadows: true        // turns off in-game 3D shadows (eggs, map objects)
+    };
+
+    // ─── 1. BETTER WEBGL CONTEXT (high-performance GPU, no AA, low latency) ───
+    const _getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+        if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+            attrs = Object.assign({}, attrs, {
+                powerPreference: 'high-performance',
+                desynchronized: true,
+                preserveDrawingBuffer: false,
+                failIfMajorPerformanceCaveat: false
+            });
+            if (!CONFIG.antialias) attrs.antialias = false;
+        }
+        return _getContext.call(this, type, attrs);
+    };
+
+    // ─── 2. LOWER PIXEL RATIO (fewer pixels to render on 125%/150%/200% scaled screens) ───
+    if (CONFIG.maxPixelRatio && window.devicePixelRatio > CONFIG.maxPixelRatio) {
+        try {
+            Object.defineProperty(window, 'devicePixelRatio', {
+                get: () => CONFIG.maxPixelRatio,
+                configurable: true
+            });
+        } catch (e) {}
+    }
+
+    // ─── 3. KEEP GAME RUNNING WHEN TAB LOSES FOCUS ───
+    if (CONFIG.keepRunningInBackground) {
+        try {
+            Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
+            Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
+            document.addEventListener('visibilitychange', e => e.stopImmediatePropagation(), true);
+        } catch (e) {}
+    }
+
+    // ─── 4. LIGHTER UI (blur / shadow / animation cost on the GPU) ───
+    if (CONFIG.lightUI) {
+        const style = document.createElement('style');
+        style.textContent = `
+            * {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+                text-shadow: none !important;
+                box-shadow: none !important;
+            }
+            *, *::before, *::after {
+                animation-duration: 0s !important;
+                animation-delay: 0s !important;
+                transition-duration: 0s !important;
+            }
+        `;
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    // ─── 5. DISABLE IN-GAME 3D SHADOWS (BabylonJS) ───
+    // Checks once per second (negligible cost) so it also catches new scenes/maps.
+    if (CONFIG.noGameShadows) {
+        const killShadows = () => {
+            const B = window.BABYLON;
+            if (!B) return;
+            const scenes = [];
+            try {
+                if (B.EngineStore && B.EngineStore.Instances) {
+                    B.EngineStore.Instances.forEach(e => (e.scenes || []).forEach(s => scenes.push(s)));
+                }
+                if (B.Engine && B.Engine.LastCreatedScene) scenes.push(B.Engine.LastCreatedScene);
+            } catch (e) {}
+            scenes.forEach(scene => {
+                try {
+                    if (scene.shadowsEnabled) scene.shadowsEnabled = false;
+                    (scene.lights || []).forEach(l => {
+                        if (l.shadowEnabled) l.shadowEnabled = false;
+                    });
+                } catch (e) {}
+            });
+        };
+        setInterval(killShadows, 1000);
+    }
+
+    window.addEventListener('load', () => {
+        console.log('[FPS Booster v2.0] Active');
+    });
+})();
